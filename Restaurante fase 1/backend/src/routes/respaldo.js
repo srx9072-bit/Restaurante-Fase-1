@@ -43,7 +43,8 @@ r.post('/restaurar', asyncH(async (req, res) => {
     await db.query(`TRUNCATE ${TABLAS.join(', ')} RESTART IDENTITY CASCADE`);
     const resumen = {};
     for (const t of TABLAS) {
-      const filas = Array.isArray(respaldo.tablas[t]) ? respaldo.tablas[t] : [];
+      const filas = (Array.isArray(respaldo.tablas[t]) ? [...respaldo.tablas[t]] : [])
+        .sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0)); // en orden, por las cuentas separadas que apuntan a su pedido original
       resumen[t] = filas.length;
       if (!filas.length) continue;
       // Solo las columnas que existen hoy en la tabla (por si el respaldo es de una versión anterior)

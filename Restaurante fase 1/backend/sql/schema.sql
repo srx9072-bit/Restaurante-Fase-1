@@ -198,3 +198,6 @@ CREATE TABLE IF NOT EXISTS opcion_ingredientes (
 
 ALTER TABLE pedido_items ADD COLUMN IF NOT EXISTS opciones VARCHAR(255);  -- texto de lo elegido: "Grande · Extra tocino"
 ALTER TABLE pedido_items ADD COLUMN IF NOT EXISTS consumo JSONB;          -- ingredientes de 1 unidad {insumo_id: cantidad}, para devolverlos si se cancela
+
+-- ===== Cuentas separadas: una mesa puede pagar por partes (cada parte es un pedido con su propio cobro) =====
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS separado_de INT REFERENCES pedidos(id) ON DELETE SET NULL;

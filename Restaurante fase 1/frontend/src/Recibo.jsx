@@ -20,6 +20,7 @@ function Contenido({ p }) {
       </div>
       {linea}
       <p className="font-bold">Pedido #{p.id}</p>
+      {p.separado_de && <p>Cuenta separada del pedido #{p.separado_de}</p>}
       <p>{fechaHora(p.creado_en)}</p>
       <p>{lugar}{p.referencia ? `: ${p.referencia}` : ''}</p>
       {p.cliente && <p>Cliente: {p.cliente}</p>}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   ArrowLeft, ArrowLeftRight, Ban, BellRing, Banknote, CheckCheck, ChefHat, Clock, CreditCard,
-  Plus, Receipt, RefreshCw, ShoppingBag, Truck, UserRound, UtensilsCrossed, Wallet,
+  Minus, Plus, Receipt, RefreshCw, ShoppingBag, Split, Truck, UserRound, UtensilsCrossed, Wallet,
 } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../auth.jsx';
@@ -38,7 +38,7 @@ const accionDe = (p) => {
   return null;
 };
 
-function Tarjeta({ p, rol, ocupado, cajaAbierta, onAvanzar, onCobrar, onCancelar, onRecibo, onComanda }) {
+function Tarjeta({ p, rol, ocupado, cajaAbierta, onAvanzar, onCobrar, onCancelar, onRecibo, onComanda, onSeparar }) {
   const e = ESTADOS[p.estado];
   const puedeCaja = ['admin', 'cajero'].includes(rol);
   const abierto = p.estado !== 'cancelado' && !(p.estado === 'entregado' && p.pagado);
@@ -54,6 +54,7 @@ function Tarjeta({ p, rol, ocupado, cajaAbierta, onAvanzar, onCobrar, onCancelar
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-lg font-extrabold">Pedido #{p.id}</h3>
+          {p.separado_de && <p className="text-sm font-semibold text-cafe">Cuenta separada del #{p.separado_de}</p>}
           <p className="flex items-center gap-1.5 text-tenue font-semibold">
             <Tipo size={16} aria-hidden="true" />
             {p.tipo === 'mesa' && p.mesa ? p.mesa : textoTipo}{p.referencia ? `: ${p.referencia}` : ''}
@@ -101,6 +102,9 @@ function Tarjeta({ p, rol, ocupado, cajaAbierta, onAvanzar, onCobrar, onCancelar
         {abierto && puedeCaja && !p.pagado && (
           <button className={btnSecundario} disabled={ocupado || !cajaAbierta} title={cajaAbierta ? undefined : 'Abre la caja para cobrar'} onClick={() => onCobrar(p)}><Banknote size={18} aria-hidden="true" /> Cobrar</button>
         )}
+        {abierto && puedeCaja && !p.pagado && p.items.reduce((t, i) => t + i.cantidad, 0) > 1 && (
+          <button className={btnSecundario} disabled={ocupado} onClick={() => onSeparar(p)}><Split size={18} aria-hidden="true" /> Separar cuenta</button>
+        )}
         {abierto && (
           <button className={btnSecundario} onClick={() => onComanda(p)}><ChefHat size={18} aria-hidden="true" /> Comanda</button>
         )}
@@ -112,6 +116,51 @@ function Tarjeta({ p, rol, ocupado, cajaAbierta, onAvanzar, onCobrar, onCancelar
         )}
       </div>
     </article>
+  );
+}
+
+// Separar cuenta: se elige cuántas unidades de cada producto pasan a la cuenta nueva
+function SepararModal({ pedido, ocupado, onClose, onSeparar }) {
+  const [mover, setMover] = useState({}); // id de línea -> unidades
+  const cambiar = (it, d) => setMover((m) => ({ ...m, [it.id]: Math.min(it.cantidad, Math.max(0, (m[it.id] || 0) + d)) }));
+  const nueva = pedido.items.reduce((t, i) => t + Number(i.precio) * (mover[i.id] || 0), 0);
+  const unidadesNueva = Object.values(mover).reduce((t, n) => t + n, 0);
+  const unidadesTotal = pedido.items.reduce((t, i) => t + i.cantidad, 0);
+  const queda = Number(pedido.total) - nueva;
+  const todo = unidadesNueva >= unidadesTotal;
+
+  return (
+    <Modal titulo={`Separar la cuenta del pedido #${pedido.id}`} onClose={onClose}>
+      <p className="text-tenue mb-3">Marca lo que paga esta persona. Se hará una cuenta aparte, con su propio cobro y recibo.</p>
+      <ul className="space-y-2">
+        {pedido.items.map((i) => {
+          const n = mover[i.id] || 0;
+          return (
+            <li key={i.id} className={`flex items-center gap-3 rounded-xl border p-2 ${n ? 'border-cafe bg-cafe-suave' : 'border-borde'}`}>
+              <div className="flex-1 min-w-0">
+                <p className="font-bold leading-tight">{i.nombre} <span className="font-normal text-tenue">({i.cantidad} en el pedido)</span></p>
+                {i.opciones && <p className="text-sm text-tenue">{i.opciones}</p>}
+                <p className="text-sm">{dinero(i.precio)} c/u</p>
+              </div>
+              <button type="button" className={`${btnSecundario} !px-3`} disabled={!n} onClick={() => cambiar(i, -1)} aria-label={`Uno menos de ${i.nombre}`}><Minus size={18} /></button>
+              <span className="w-6 text-center text-lg font-extrabold" aria-live="polite">{n}</span>
+              <button type="button" className={`${btnSecundario} !px-3`} disabled={n >= i.cantidad} onClick={() => cambiar(i, 1)} aria-label={`Uno más de ${i.nombre}`}><Plus size={18} /></button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="grid grid-cols-2 gap-2 mt-4 rounded-xl bg-fondo p-3" aria-live="polite">
+        <div><p className="text-sm text-tenue">Cuenta nueva</p><p className="text-2xl font-extrabold">{dinero(nueva)}</p></div>
+        <div><p className="text-sm text-tenue">Queda en el #{pedido.id}</p><p className="text-2xl font-extrabold">{dinero(queda)}</p></div>
+      </div>
+      {todo && <p className="text-aji font-semibold mt-2">Deja al menos un producto en la cuenta original.</p>}
+      <div className="flex gap-2 justify-end mt-4">
+        <button className={btnSecundario} onClick={onClose}>Cancelar</button>
+        <button className={btnPrimario} disabled={!unidadesNueva || todo || ocupado} onClick={() => onSeparar(mover)}>
+          <Split size={18} aria-hidden="true" /> Separar {dinero(nueva)}
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -188,6 +237,7 @@ export default function Pedidos() {
   const [cobrando, setCobrando] = useState(null);
   const [cancelando, setCancelando] = useState(null);
   const [recibo, setRecibo] = useState(null);
+  const [separando, setSeparando] = useState(null);
   const [comanda, setComanda] = useState(null); // { pedido, auto }
   const [comandaPendiente, setComandaPendiente] = useState(location.state?.comanda || null); // pedido recién creado
   const [ocupado, setOcupado] = useState(false);
@@ -241,6 +291,24 @@ export default function Pedidos() {
     });
   };
 
+  // Crea la cuenta nueva y, si la caja está abierta, ofrece cobrarla enseguida
+  const separar = async (mover) => {
+    const p = separando;
+    setSeparando(null);
+    setOcupado(true);
+    try {
+      const items = Object.entries(mover).filter(([, n]) => n > 0).map(([id, cantidad]) => ({ id: Number(id), cantidad }));
+      const n = await api(`/pedidos/${p.id}/separar`, { method: 'POST', body: { items } });
+      setAviso(`Cuenta separada: pedido #${n.id} por ${dinero(n.total)}.`);
+      setError('');
+      const lista = await api(`/pedidos?vista=${vista}`);
+      setPedidos(lista);
+      const nuevo = lista.find((x) => x.id === n.id);
+      if (nuevo && cajaAbierta) setCobrando(nuevo);
+    } catch (e) { setError(e.message); cargar(); }
+    setOcupado(false);
+  };
+
   const cancelar = async () => {
     const p = cancelando;
     setCancelando(null);
@@ -288,11 +356,12 @@ export default function Pedidos() {
           {pedidos.map((p) => (
             <Tarjeta key={p.id} p={p} rol={usuario.rol} ocupado={ocupado} cajaAbierta={cajaAbierta}
                      onAvanzar={avanzar} onCobrar={setCobrando} onCancelar={setCancelando} onRecibo={setRecibo}
-                     onComanda={(x) => setComanda({ pedido: x, auto: false })} />
+                     onComanda={(x) => setComanda({ pedido: x, auto: false })} onSeparar={setSeparando} />
           ))}
         </div>
       )}
 
+      {separando && <SepararModal pedido={separando} ocupado={ocupado} onClose={() => setSeparando(null)} onSeparar={separar} />}
       {cobrando && <CobroModal pedido={cobrando} ocupado={ocupado} onClose={() => setCobrando(null)} onPagar={pagar} />}
       {recibo && <Recibo pedido={recibo} onClose={() => setRecibo(null)} />}
       {comanda && !recibo && <Comanda pedido={comanda.pedido} auto={comanda.auto} onClose={() => setComanda(null)} />}

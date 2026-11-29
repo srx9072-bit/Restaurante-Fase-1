@@ -55,7 +55,7 @@ async function registrarMovimientos(db, cambios, signo, nota, usuarioId) {
 async function cargarPedidos(condicion, params, orden) {
   const { rows: pedidos } = await pool.query(
     `SELECT p.id, p.tipo, p.referencia, p.estado, p.total, p.pagado, p.metodo_pago, p.pagado_en, p.creado_en,
-            p.zona_envio, p.costo_envio, p.direccion, p.telefono, p.recibido, p.cambio, p.cliente_id, c.nombre AS cliente, u.nombre AS atendio, p.mesa_id, m.nombre AS mesa
+            p.zona_envio, p.costo_envio, p.direccion, p.telefono, p.recibido, p.cambio, p.cliente_id, c.nombre AS cliente, u.nombre AS atendio, p.mesa_id, m.nombre AS mesa, p.separado_de
      FROM pedidos p
      LEFT JOIN clientes c ON c.id = p.cliente_id
      LEFT JOIN usuarios u ON u.id = p.usuario_id
@@ -161,6 +161,62 @@ r.post('/', roles('admin', 'cajero'), asyncH(async (req, res) => {
     return { id: ped.id, total };
   });
   res.status(201).json(creado);
+}));
+
+// Separa la cuenta: los productos elegidos pasan a un pedido nuevo de la misma mesa, que se cobra aparte
+// (otro método de pago, otro recibo). El inventario no cambia: lo ya descontado viaja con cada producto.
+// items: [{ id: id de la línea, cantidad: cuántas unidades pasan a la cuenta nueva }]
+r.post('/:id/separar', roles('admin', 'cajero'), asyncH(async (req, res) => {
+  const lista = Array.isArray(req.body.items) ? req.body.items : [];
+  const mover = new Map();
+  for (const x of lista) {
+    const id = Number(x.id), cant = Number(x.cantidad);
+    if (!Number.isInteger(id) || !Number.isInteger(cant) || cant < 0) throw falla(400, 'Las cantidades no son válidas.');
+    if (cant > 0) mover.set(id, (mover.get(id) || 0) + cant);
+  }
+  if (!mover.size) throw falla(400, 'Elige al menos un producto para la cuenta nueva.');
+
+  const nueva = await conTransaccion(async (db) => {
+    const { rows: [p] } = await db.query('SELECT * FROM pedidos WHERE id = $1 FOR UPDATE', [req.params.id]);
+    if (!p) throw falla(404, 'No se encontró el pedido.');
+    if (p.estado === 'cancelado') throw falla(400, 'El pedido está cancelado.');
+    if (p.pagado) throw falla(400, 'Este pedido ya está pagado. Actualiza la lista.');
+    const { rows: items } = await db.query('SELECT * FROM pedido_items WHERE pedido_id = $1 ORDER BY id FOR UPDATE', [p.id]);
+    const porId = new Map(items.map((i) => [i.id, i]));
+    let quedan = items.reduce((s, i) => s + i.cantidad, 0);
+    for (const [id, cant] of mover) {
+      const it = porId.get(id);
+      if (!it) throw falla(409, 'El pedido cambió mientras separabas la cuenta. Actualiza e inténtalo de nuevo.');
+      if (cant > it.cantidad) throw falla(400, `De ${it.nombre} solo hay ${it.cantidad}.`);
+      quedan -= cant;
+    }
+    if (quedan <= 0) throw falla(400, 'Deja al menos un producto en la cuenta original.');
+
+    const { rows: [n] } = await db.query(
+      `INSERT INTO pedidos (tipo, referencia, cliente_id, estado, total, usuario_id, creado_en, direccion, telefono, mesa_id, separado_de)
+       VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8, $9, $10) RETURNING id`,
+      [p.tipo, p.referencia, p.cliente_id, p.estado, p.usuario_id, p.creado_en, p.direccion, p.telefono, p.mesa_id, p.id]);
+    for (const [id, cant] of mover) {
+      const it = porId.get(id);
+      if (cant === it.cantidad) {
+        await db.query('UPDATE pedido_items SET pedido_id = $1 WHERE id = $2', [n.id, id]); // pasa la línea completa
+      } else {
+        await db.query('UPDATE pedido_items SET cantidad = cantidad - $1 WHERE id = $2', [cant, id]);
+        await db.query(
+          `INSERT INTO pedido_items (pedido_id, plato_id, nombre, opciones, precio, cantidad, nota, costo, consumo)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [n.id, it.plato_id, it.nombre, it.opciones, it.precio, cant, it.nota, it.costo, it.consumo ? JSON.stringify(it.consumo) : null]);
+      }
+    }
+    // Totales de las dos cuentas. El envío (si lo hay) se queda en la original.
+    const totalDe = async (id) => Number((await db.query(
+      'SELECT COALESCE(SUM(precio * cantidad), 0) AS t FROM pedido_items WHERE pedido_id = $1', [id])).rows[0].t);
+    await db.query('UPDATE pedidos SET total = $1 WHERE id = $2', [r2(await totalDe(p.id) + Number(p.costo_envio)), p.id]);
+    const totalNueva = r2(await totalDe(n.id));
+    await db.query('UPDATE pedidos SET total = $1 WHERE id = $2', [totalNueva, n.id]);
+    return { id: n.id, total: totalNueva };
+  });
+  res.status(201).json(nueva);
 }));
 
 // Pasa el pedido al siguiente estado: pendiente > preparando > listo > entregado
