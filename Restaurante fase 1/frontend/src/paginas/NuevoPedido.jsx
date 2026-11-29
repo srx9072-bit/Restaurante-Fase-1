@@ -94,6 +94,14 @@ export default function NuevoPedido() {
   const [busca, setBusca] = useState('');
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
+  // Imprimir la comanda al crear el pedido: se recuerda en cada computadora (la que no tiene impresora lo apaga)
+  const [conComanda, setConComanda] = useState(() => {
+    try { return localStorage.getItem('imprimir_comanda') !== 'no'; } catch { return true; }
+  });
+  function cambiarComanda(v) {
+    setConComanda(v);
+    try { localStorage.setItem('imprimir_comanda', v ? 'si' : 'no'); } catch { /* el navegador no guarda datos */ }
+  }
 
   const cargar = useCallback(async () => {
     try {
@@ -153,7 +161,7 @@ export default function NuevoPedido() {
           items: visibles.map((l) => ({ plato_id: l.plato_id, opciones: l.opciones, cantidad: l.cantidad, nota: l.nota })),
         },
       });
-      navigate('/pedidos', { state: { aviso: `Pedido #${r.id} creado por ${dinero(r.total)}.` } });
+      navigate('/pedidos', { state: { aviso: `Pedido #${r.id} creado por ${dinero(r.total)}.`, ...(conComanda ? { comanda: r.id } : {}) } });
     } catch (e) {
       setError(e.message);
       cargar(); // la disponibilidad pudo cambiar
@@ -309,6 +317,10 @@ export default function NuevoPedido() {
             </div>
           </div>
           <Aviso tipo="error">{error}</Aviso>
+          <label className="flex items-center gap-3 font-bold cursor-pointer">
+            <input type="checkbox" className="w-5 h-5 accent-[#7B4A24]" checked={conComanda} onChange={(e) => cambiarComanda(e.target.checked)} />
+            Imprimir comanda para cocina
+          </label>
           <button className={`${btnPrimario} w-full h-12 text-lg`} disabled={enviando || visibles.length === 0} onClick={crear}>
             {enviando ? 'Creando...' : 'Crear pedido'}
           </button>

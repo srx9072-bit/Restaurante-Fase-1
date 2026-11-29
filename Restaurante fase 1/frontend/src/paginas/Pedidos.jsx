@@ -7,6 +7,7 @@ import {
 import { api } from '../api';
 import { useAuth } from '../auth.jsx';
 import Recibo from '../Recibo.jsx';
+import Comanda from '../Comanda.jsx';
 import { Aviso, Campo, Etiqueta, METODOS_PAGO, Modal, ZONAS, btnPeligro, btnPrimario, btnSecundario, campo, dinero } from '../ui.jsx';
 
 const ESTADOS = {
@@ -37,7 +38,7 @@ const accionDe = (p) => {
   return null;
 };
 
-function Tarjeta({ p, rol, ocupado, cajaAbierta, onAvanzar, onCobrar, onCancelar, onRecibo }) {
+function Tarjeta({ p, rol, ocupado, cajaAbierta, onAvanzar, onCobrar, onCancelar, onRecibo, onComanda }) {
   const e = ESTADOS[p.estado];
   const puedeCaja = ['admin', 'cajero'].includes(rol);
   const abierto = p.estado !== 'cancelado' && !(p.estado === 'entregado' && p.pagado);
@@ -99,6 +100,9 @@ function Tarjeta({ p, rol, ocupado, cajaAbierta, onAvanzar, onCobrar, onCancelar
         {abierto && puedeAvanzar && <button className={btnPrimario} disabled={ocupado} onClick={() => onAvanzar(p)}>{siguiente}</button>}
         {abierto && puedeCaja && !p.pagado && (
           <button className={btnSecundario} disabled={ocupado || !cajaAbierta} title={cajaAbierta ? undefined : 'Abre la caja para cobrar'} onClick={() => onCobrar(p)}><Banknote size={18} aria-hidden="true" /> Cobrar</button>
+        )}
+        {abierto && (
+          <button className={btnSecundario} onClick={() => onComanda(p)}><ChefHat size={18} aria-hidden="true" /> Comanda</button>
         )}
         {puedeCaja && p.estado !== 'cancelado' && (
           <button className={btnSecundario} onClick={() => onRecibo(p)}><Receipt size={18} aria-hidden="true" /> Recibo</button>
@@ -184,6 +188,8 @@ export default function Pedidos() {
   const [cobrando, setCobrando] = useState(null);
   const [cancelando, setCancelando] = useState(null);
   const [recibo, setRecibo] = useState(null);
+  const [comanda, setComanda] = useState(null); // { pedido, auto }
+  const [comandaPendiente, setComandaPendiente] = useState(location.state?.comanda || null); // pedido recién creado
   const [ocupado, setOcupado] = useState(false);
   const [cajaAbierta, setCajaAbierta] = useState(true);
 
@@ -200,6 +206,15 @@ export default function Pedidos() {
     const t = setInterval(cargar, 15000); // se actualiza sola cada 15 segundos
     return () => clearInterval(t);
   }, [cargar]);
+
+  // Al llegar desde "Nuevo pedido", abre e imprime la comanda en cuanto el pedido aparece en la lista
+  useEffect(() => {
+    if (!comandaPendiente || !pedidos) return;
+    const p = pedidos.find((x) => x.id === comandaPendiente);
+    if (p) setComanda({ pedido: p, auto: true });
+    setComandaPendiente(null);
+    window.history.replaceState({}, ''); // que recargar la página no la imprima otra vez
+  }, [comandaPendiente, pedidos]);
 
   useEffect(() => {
     if (!aviso) return;
@@ -272,13 +287,15 @@ export default function Pedidos() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {pedidos.map((p) => (
             <Tarjeta key={p.id} p={p} rol={usuario.rol} ocupado={ocupado} cajaAbierta={cajaAbierta}
-                     onAvanzar={avanzar} onCobrar={setCobrando} onCancelar={setCancelando} onRecibo={setRecibo} />
+                     onAvanzar={avanzar} onCobrar={setCobrando} onCancelar={setCancelando} onRecibo={setRecibo}
+                     onComanda={(x) => setComanda({ pedido: x, auto: false })} />
           ))}
         </div>
       )}
 
       {cobrando && <CobroModal pedido={cobrando} ocupado={ocupado} onClose={() => setCobrando(null)} onPagar={pagar} />}
       {recibo && <Recibo pedido={recibo} onClose={() => setRecibo(null)} />}
+      {comanda && !recibo && <Comanda pedido={comanda.pedido} auto={comanda.auto} onClose={() => setComanda(null)} />}
 
       {cancelando && (
         <Modal titulo={`¿Cancelar el pedido #${cancelando.id}?`} onClose={() => setCancelando(null)}>

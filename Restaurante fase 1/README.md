@@ -102,3 +102,15 @@ El PIN solo funciona en un equipo donde el administrador ya entró con su correo
 ## Pasar una base existente a la carta nueva
 
 En Render agrega la variable `REINICIAR_DATOS=true` y guarda (el servicio se reinicia). Eso **borra todo** (pedidos, cajas, inventario, usuarios) y carga la carta de ejemplo. Cuando arranque, quita la variable.
+
+## Comanda de cocina e impresión sin preguntar
+
+Al crear un pedido se abre e imprime la comanda (sin precios, con tamaños, extras y notas). En cada computadora se puede apagar con la casilla "Imprimir comanda para cocina" de Nuevo pedido; el sistema lo recuerda en ese navegador.
+
+El navegador siempre muestra la ventana de impresión. Para que imprima directo en la impresora predeterminada (la térmica), abre Chrome con un acceso directo que tenga `--kiosk-printing` al final del destino, por ejemplo:
+
+```
+"C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk-printing https://tu-sistema.onrender.com
+```
+
+Cierra todas las ventanas de Chrome antes de abrirlo con ese acceso directo, si no el ajuste no se aplica. Ese Chrome imprime todo sin preguntar (también los recibos), así que úsalo solo en la computadora de caja.
