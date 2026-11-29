@@ -36,6 +36,7 @@ function Contenido({ p }) {
         {p.items.map((i) => (
           <div key={i.id}>
             {fila(`${i.cantidad} × ${i.nombre}`, dinero(Number(i.precio) * i.cantidad))}
+            {i.opciones && <p className="text-xs pl-3">{i.opciones}</p>}
             {i.nota && <p className="text-xs italic pl-3">{i.nota}</p>}
           </div>
         ))}

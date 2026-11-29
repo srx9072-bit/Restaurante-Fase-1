@@ -15,6 +15,7 @@ import MesasConfig from './paginas/MesasConfig.jsx';
 import Caja from './paginas/Caja.jsx';
 import Reportes from './paginas/Reportes.jsx';
 import Compras from './paginas/Compras.jsx';
+import Respaldo from './paginas/Respaldo.jsx';
 
 const Solo = ({ roles, children }) => {
   const { usuario } = useAuth();
@@ -39,6 +40,7 @@ export default function App() {
         <Route path="platos" element={<Solo roles={['admin']}><Platos /></Solo>} />
         <Route path="proveedores" element={<Proveedores />} />
         <Route path="clientes" element={<Clientes />} />
+        <Route path="respaldo" element={<Solo roles={['admin']}><Respaldo /></Solo>} />
         <Route path="usuarios" element={<Solo roles={['admin']}><Usuarios /></Solo>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

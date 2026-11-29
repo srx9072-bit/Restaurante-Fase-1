@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Plus, Pencil, Trash2, X } from 'lucide-react';
 import { api } from '../api';
+import EditorOpciones from '../EditorOpciones.jsx';
 import { Aviso, Campo, Etiqueta, Modal, btnPeligro, btnPrimario, btnSecundario, campo, dinero } from '../ui.jsx';
 
-const VACIO = { nombre: '', descripcion: '', categoria: '', precio: '', ingredientes: [] };
+const VACIO = { nombre: '', descripcion: '', categoria: '', precio: '', ingredientes: [], opciones: [] };
 const pct = (n) => `${Number(n).toLocaleString('es-GT', { maximumFractionDigits: 1 })}%`;
 
 // Ganancia y margen: en verde si queda ganancia, en rojo si el plato se vende al costo o con pérdida
@@ -53,6 +54,10 @@ export default function Platos() {
     setEditando({
       id: p.id, nombre: p.nombre, descripcion: p.descripcion || '', categoria: p.categoria, precio: p.precio,
       ingredientes: p.ingredientes.map((i) => ({ insumo_id: i.insumo_id, cantidad: i.cantidad })),
+      opciones: p.opciones.map((o) => ({
+        grupo: o.grupo, nombre: o.nombre, precio: o.precio, cambia_de: o.cambia_de || '', cambia_a: o.cambia_a || '',
+        ingredientes: o.ingredientes.map((x) => ({ insumo_id: x.insumo_id, cantidad: x.cantidad })),
+      })),
     });
   }
 
@@ -119,7 +124,8 @@ export default function Platos() {
                     {p.sin_costo?.length > 0 && <span className="block text-sm text-aji font-semibold">{p.sin_costo.length === 1 ? '1 ingrediente' : `${p.sin_costo.length} ingredientes`} sin costo</span>}
                   </td>
                   <td className="px-4 py-3"><Ganancia p={p} /></td>
-                  <td className="px-4 py-3">{p.ingredientes.length ? `${p.ingredientes.length} ingredientes` : 'Sin receta'}</td>
+                  <td className="px-4 py-3">{p.ingredientes.length ? `${p.ingredientes.length} ingredientes` : 'Sin receta'}
+                    {p.opciones.length > 0 && <span className="block text-sm text-tenue">{p.opciones.map((o) => o.nombre).join(', ')}</span>}</td>
                   <td className="px-4 py-3">{p.disponible ? <Etiqueta tono="verde">Disponible</Etiqueta> : <Etiqueta tono="rojo">No disponible</Etiqueta>}</td>
                   <td className="px-4 py-3">
                     <div className="flex gap-2 justify-end">
@@ -193,6 +199,10 @@ export default function Platos() {
                 <Plus size={18} aria-hidden="true" /> Agregar ingrediente
               </button>
             </fieldset>
+
+            <EditorOpciones opciones={editando.opciones} insumos={insumos}
+                            otrosPlatos={(platos || []).filter((p) => p.id !== editando.id)}
+                            onChange={(opciones) => setEditando({ ...editando, opciones })} />
 
             <Aviso tipo="error">{errForm}</Aviso>
             <div className="flex gap-2 justify-end">

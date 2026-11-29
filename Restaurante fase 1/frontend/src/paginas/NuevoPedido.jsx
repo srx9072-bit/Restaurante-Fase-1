@@ -1,12 +1,78 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Minus, Plus, Search, ShoppingBag, Trash2, Truck, UtensilsCrossed } from 'lucide-react';
+import { ArrowLeft, Check, Minus, Plus, Search, ShoppingBag, Trash2, Truck, UtensilsCrossed } from 'lucide-react';
 import { api } from '../api';
-import { Aviso, Campo, ZONAS, btnPrimario, btnSecundario, campo, dinero } from '../ui.jsx';
+import { Aviso, Campo, Modal, ZONAS, btnPrimario, btnSecundario, campo, dinero } from '../ui.jsx';
 
 const TIPOS = [['mesa', 'Mesa', UtensilsCrossed], ['llevar', 'Para llevar', ShoppingBag], ['domicilio', 'A domicilio', Truck]];
 const AYUDA_NOMBRE = { mesa: 'Mesa (opcional)', llevar: 'Nombre de quien recoge (opcional)', domicilio: 'Nombre de quien recibe (opcional)' };
 const EJEMPLO_NOMBRE = { mesa: 'Ej: 3', llevar: 'Ej: Ana', domicilio: 'Ej: Ana' };
+
+// Precio de una unidad y texto de lo elegido ("Grande · Extra tocino")
+function detalle(p, ids) {
+  const sel = p.opciones.filter((o) => ids.includes(o.id));
+  return { precio: p.precio + sel.reduce((s, o) => s + o.precio, 0), texto: sel.map((o) => o.nombre).join(' · ') };
+}
+const claveDe = (platoId, ids) => `${platoId}:${[...ids].sort((a, b) => a - b).join(',')}`;
+
+// Ventana para elegir tamaño y extras antes de agregar un plato
+function ElegirOpciones({ plato, onAgregar, onCerrar }) {
+  const tamanos = plato.opciones.filter((o) => o.grupo === 'tamano');
+  const extras = plato.opciones.filter((o) => o.grupo === 'extra');
+  const [tamano, setTamano] = useState(tamanos[0]?.id ?? null);
+  const [marcados, setMarcados] = useState([]);
+  const [cantidad, setCantidad] = useState(1);
+  const ids = [...(tamano ? [tamano] : []), ...marcados];
+  const { precio } = detalle(plato, ids);
+  const alterna = (id) => setMarcados((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
+  const opcionBtn = (activo) => `min-h-[56px] rounded-xl border px-3 text-left font-bold flex items-center justify-between gap-2 ${activo ? 'border-cafe bg-cafe-suave text-cafe-oscuro' : 'border-borde bg-white hover:bg-fondo'}`;
+
+  return (
+    <Modal titulo={plato.nombre} onClose={onCerrar}>
+      <div className="space-y-5">
+        {tamanos.length > 0 && (
+          <div>
+            <p className="font-bold mb-2">Tamaño</p>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Tamaño">
+              {tamanos.map((o) => (
+                <button key={o.id} type="button" role="radio" aria-checked={tamano === o.id} onClick={() => setTamano(o.id)} className={opcionBtn(tamano === o.id)}>
+                  <span>{o.nombre}</span><span className="whitespace-nowrap">{dinero(plato.precio + o.precio)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {extras.length > 0 && (
+          <div>
+            <p className="font-bold mb-2">Extras <span className="font-normal text-tenue">(puedes marcar varios)</span></p>
+            <div className="grid gap-2">
+              {extras.map((o) => {
+                const activo = marcados.includes(o.id);
+                return (
+                  <button key={o.id} type="button" role="checkbox" aria-checked={activo} onClick={() => alterna(o.id)} className={opcionBtn(activo)}>
+                    <span className="flex items-center gap-2">
+                      <span className={`grid place-items-center w-6 h-6 rounded-md border ${activo ? 'bg-cafe border-cafe text-white' : 'border-borde'}`}>{activo && <Check size={16} />}</span>
+                      {o.nombre}
+                    </span>
+                    <span className="whitespace-nowrap">{o.precio > 0 ? `+${dinero(o.precio)}` : 'Sin costo'}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <div className="flex items-center gap-3">
+          <button type="button" className={`${btnSecundario} !px-3`} onClick={() => setCantidad((c) => Math.max(1, c - 1))} aria-label="Uno menos"><Minus size={18} /></button>
+          <span className="w-8 text-center text-xl font-extrabold" aria-live="polite">{cantidad}</span>
+          <button type="button" className={`${btnSecundario} !px-3`} onClick={() => setCantidad((c) => Math.min(99, c + 1))} aria-label="Uno más"><Plus size={18} /></button>
+          <button type="button" className={`${btnPrimario} flex-1 h-12 text-lg justify-between`} onClick={() => onAgregar(ids, cantidad)}>
+            <span>Agregar</span><span>{dinero(precio * cantidad)}</span>
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 export default function NuevoPedido() {
   const navigate = useNavigate();
@@ -17,7 +83,8 @@ export default function NuevoPedido() {
   const [mesas, setMesas] = useState([]);
   const [mesaId, setMesaId] = useState(params.get('mesa') || '');
   const [envio, setEnvio] = useState({});
-  const [lineas, setLineas] = useState([]); // { plato_id, cantidad, nota }
+  const [lineas, setLineas] = useState([]); // { clave, plato_id, opciones: [ids], cantidad, nota }
+  const [eligiendo, setEligiendo] = useState(null); // plato con tamaños o extras abierto
   const [tipo, setTipo] = useState('mesa');
   const [referencia, setReferencia] = useState('');
   const [clienteId, setClienteId] = useState('');
@@ -38,20 +105,27 @@ export default function NuevoPedido() {
 
   const mapa = useMemo(() => new Map((platos || []).map((p) => [p.id, p])), [platos]);
   const visibles = lineas.filter((l) => mapa.has(l.plato_id));
-  const subtotal = visibles.reduce((s, l) => s + mapa.get(l.plato_id).precio * l.cantidad, 0);
+  const subtotal = visibles.reduce((s, l) => s + detalle(mapa.get(l.plato_id), l.opciones).precio * l.cantidad, 0);
   const costoEnvio = tipo === 'domicilio' && zona ? Number(envio[zona]) || 0 : 0;
   const total = subtotal + costoEnvio;
   const unidades = visibles.reduce((s, l) => s + l.cantidad, 0);
-  const enPedido = (id) => lineas.find((l) => l.plato_id === id)?.cantidad || 0;
+  // Unidades de un plato en el pedido, sumando todas sus combinaciones (pequeño, grande...)
+  const enPedido = (id) => lineas.filter((l) => l.plato_id === id).reduce((s, l) => s + l.cantidad, 0);
+  const cabe = (p, mas) => p.porciones === null || enPedido(p.id) + mas <= p.porciones;
 
-  const agregar = (p) => setLineas((ls) => {
-    const i = ls.findIndex((l) => l.plato_id === p.id);
-    if (i === -1) return [...ls, { plato_id: p.id, cantidad: 1, nota: '' }];
-    return ls.map((l, n) => (n === i && (p.porciones === null || l.cantidad < p.porciones) ? { ...l, cantidad: l.cantidad + 1 } : l));
-  });
-  const restar = (id) => setLineas((ls) => ls.flatMap((l) => (l.plato_id !== id ? [l] : l.cantidad > 1 ? [{ ...l, cantidad: l.cantidad - 1 }] : [])));
-  const quitar = (id) => setLineas((ls) => ls.filter((l) => l.plato_id !== id));
-  const cambiarNota = (id, nota) => setLineas((ls) => ls.map((l) => (l.plato_id === id ? { ...l, nota } : l)));
+  // Cada combinación de plato + opciones es una línea distinta
+  function sumarLinea(p, ids, cantidad) {
+    const n = p.porciones === null ? cantidad : Math.min(cantidad, p.porciones - enPedido(p.id));
+    if (n <= 0) return;
+    const clave = claveDe(p.id, ids);
+    setLineas((ls) => (ls.some((l) => l.clave === clave)
+      ? ls.map((l) => (l.clave === clave ? { ...l, cantidad: l.cantidad + n } : l))
+      : [...ls, { clave, plato_id: p.id, opciones: ids, cantidad: n, nota: '' }]));
+  }
+  const tocarPlato = (p) => (p.opciones.length ? setEligiendo(p) : sumarLinea(p, [], 1));
+  const restar = (clave) => setLineas((ls) => ls.flatMap((l) => (l.clave !== clave ? [l] : l.cantidad > 1 ? [{ ...l, cantidad: l.cantidad - 1 }] : [])));
+  const quitar = (clave) => setLineas((ls) => ls.filter((l) => l.clave !== clave));
+  const cambiarNota = (clave, nota) => setLineas((ls) => ls.map((l) => (l.clave === clave ? { ...l, nota } : l)));
 
   // Al elegir un cliente registrado se completan los datos que ya tenemos de él
   function elegirCliente(id) {
@@ -76,7 +150,7 @@ export default function NuevoPedido() {
           tipo, referencia, cliente_id: clienteId || null,
           ...(tipo === 'mesa' && mesaId ? { mesa_id: Number(mesaId) } : {}),
           ...(tipo === 'domicilio' ? { zona, direccion, telefono } : {}),
-          items: visibles.map((l) => ({ plato_id: l.plato_id, cantidad: l.cantidad, nota: l.nota })),
+          items: visibles.map((l) => ({ plato_id: l.plato_id, opciones: l.opciones, cantidad: l.cantidad, nota: l.nota })),
         },
       });
       navigate('/pedidos', { state: { aviso: `Pedido #${r.id} creado por ${dinero(r.total)}.` } });
@@ -111,12 +185,20 @@ export default function NuevoPedido() {
               <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                 {filtrados.filter((p) => p.categoria === cat).map((p) => {
                   const n = enPedido(p.id);
-                  const sinMas = p.porciones !== null && n >= p.porciones;
+                  const sinMas = !cabe(p, 1);
+                  const desde = p.opciones.some((o) => o.grupo === 'tamano') ? Math.min(...p.opciones.filter((o) => o.grupo === 'tamano').map((o) => o.precio)) : 0;
                   return (
-                    <button key={p.id} type="button" disabled={!p.disponible || sinMas} onClick={() => agregar(p)}
+                    <button key={p.id} type="button" disabled={!p.disponible || sinMas} onClick={() => tocarPlato(p)}
                             className={`relative text-left rounded-xl border p-3 min-h-[84px] ${p.disponible ? 'bg-white border-borde hover:border-cafe disabled:opacity-60' : 'bg-aji-suave/40 border-aji/30 text-tenue'}`}>
                       {n > 0 && <span className="absolute -top-2 -right-2 min-w-[28px] h-7 px-2 rounded-full bg-cafe text-white font-extrabold grid place-items-center">{n}</span>}
-                      <span className="flex justify-between gap-2"><span className="font-extrabold">{p.nombre}</span><span className="font-extrabold whitespace-nowrap">{dinero(p.precio)}</span></span>
+                      <span className="flex justify-between gap-2"><span className="font-extrabold">{p.nombre}</span><span className="font-extrabold whitespace-nowrap">{dinero(p.precio + desde)}</span></span>
+                      {p.opciones.length > 0 && p.disponible && !sinMas && (
+                        <span className="block text-sm text-tenue mt-1">
+                          {p.opciones.some((o) => o.grupo === 'tamano')
+                            ? `Elige tamaño${p.opciones.some((o) => o.grupo === 'extra') ? ' · con extras' : ''}`
+                            : 'Con extras'}
+                        </span>
+                      )}
                       {!p.disponible
                         ? <span className="block text-sm font-semibold text-aji mt-1">No disponible: falta {p.faltantes.map((f) => f.nombre).join(', ')}</span>
                         : sinMas ? <span className="block text-sm font-semibold text-maiz mt-1">Ya agregaste todo lo que alcanza</span>
@@ -192,20 +274,22 @@ export default function NuevoPedido() {
             {visibles.length === 0 && <p className="text-tenue">Todavía no hay platos en el pedido.</p>}
             {visibles.map((l) => {
               const p = mapa.get(l.plato_id);
-              const sinMas = p.porciones !== null && l.cantidad >= p.porciones;
+              const d = detalle(p, l.opciones);
+              const sinMas = !cabe(p, 1);
               return (
-                <div key={l.plato_id} className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="flex-1 font-bold leading-tight">{p.nombre}</span>
-                    <span className="font-bold whitespace-nowrap">{dinero(p.precio * l.cantidad)}</span>
+                <div key={l.clave} className="space-y-1">
+                  <div className="flex items-start gap-2">
+                    <span className="flex-1 leading-tight"><span className="font-bold">{p.nombre}</span>
+                      {d.texto && <span className="block text-sm text-tenue">{d.texto}</span>}</span>
+                    <span className="font-bold whitespace-nowrap">{dinero(d.precio * l.cantidad)}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button type="button" className={`${btnSecundario} !px-3`} onClick={() => restar(l.plato_id)} aria-label={`Quitar una unidad de ${p.nombre}`}><Minus size={18} /></button>
+                    <button type="button" className={`${btnSecundario} !px-3`} onClick={() => restar(l.clave)} aria-label={`Quitar una unidad de ${p.nombre}`}><Minus size={18} /></button>
                     <span className="w-8 text-center text-lg font-extrabold">{l.cantidad}</span>
-                    <button type="button" className={`${btnSecundario} !px-3`} disabled={sinMas} onClick={() => agregar(p)} aria-label={`Agregar una unidad de ${p.nombre}`}><Plus size={18} /></button>
-                    <input className={`${campo} !h-11 flex-1 min-w-0`} value={l.nota} maxLength={255} onChange={(e) => cambiarNota(l.plato_id, e.target.value)}
+                    <button type="button" className={`${btnSecundario} !px-3`} disabled={sinMas} onClick={() => sumarLinea(p, l.opciones, 1)} aria-label={`Agregar una unidad de ${p.nombre}`}><Plus size={18} /></button>
+                    <input className={`${campo} !h-11 flex-1 min-w-0`} value={l.nota} maxLength={255} onChange={(e) => cambiarNota(l.clave, e.target.value)}
                            placeholder="Nota (sin cebolla, base Nutella...)" aria-label={`Nota para ${p.nombre}`} />
-                    <button type="button" className="rounded-lg p-2 hover:bg-fondo" onClick={() => quitar(l.plato_id)} aria-label={`Quitar ${p.nombre} del pedido`}><Trash2 size={18} /></button>
+                    <button type="button" className="rounded-lg p-2 hover:bg-fondo" onClick={() => quitar(l.clave)} aria-label={`Quitar ${p.nombre} del pedido`}><Trash2 size={18} /></button>
                   </div>
                 </div>
               );
@@ -230,6 +314,11 @@ export default function NuevoPedido() {
           </button>
         </aside>
       </div>
+
+      {eligiendo && (
+        <ElegirOpciones plato={eligiendo} onCerrar={() => setEligiendo(null)}
+                        onAgregar={(ids, cant) => { sumarLinea(eligiendo, ids, cant); setEligiendo(null); }} />
+      )}
 
       {unidades > 0 && (
         <button type="button" onClick={() => carritoRef.current?.scrollIntoView({ behavior: 'smooth' })}

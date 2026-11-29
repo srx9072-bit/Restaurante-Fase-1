@@ -16,6 +16,7 @@ import mesasRoutes from './routes/mesas.js';
 import cajaRoutes from './routes/caja.js';
 import reportesRoutes from './routes/reportes.js';
 import comprasRoutes from './routes/compras.js';
+import respaldoRoutes from './routes/respaldo.js';
 import { sembrar } from './seed.js';
 
 if (!process.env.JWT_SECRET) {
@@ -25,6 +26,7 @@ if (!process.env.JWT_SECRET) {
 
 const app = express();
 app.use(cors());
+app.use('/api/respaldo', express.json({ limit: '50mb' })); // el archivo de respaldo puede ser grande
 app.use(express.json());
 
 app.get('/api/salud', (req, res) => res.json({ ok: true }));
@@ -37,6 +39,7 @@ app.use('/api/mesas', mesasRoutes);
 app.use('/api/caja', cajaRoutes);
 app.use('/api/reportes', reportesRoutes);
 app.use('/api/compras', comprasRoutes);
+app.use('/api/respaldo', respaldoRoutes);
 app.use('/api/proveedores', crudRouter({
   tabla: 'proveedores',
   campos: ['nombre', 'contacto', 'telefono', 'email', 'direccion'],

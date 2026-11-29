@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool, conTransaccion, insertarVarios } from '../db.js';
 import { asyncH, auth, roles, falla, validarId } from '../middleware/auth.js';
+import { cargarOpciones, armarLinea } from '../opciones.js';
 
 const r = Router();
 r.use(auth);
@@ -62,7 +63,7 @@ async function cargarPedidos(condicion, params, orden) {
      WHERE ${condicion} ORDER BY p.creado_en ${orden}`, params);
   if (!pedidos.length) return [];
   const { rows: items } = await pool.query(
-    'SELECT id, pedido_id, plato_id, nombre, precio, cantidad, nota FROM pedido_items WHERE pedido_id = ANY($1) ORDER BY id',
+    'SELECT id, pedido_id, plato_id, nombre, opciones, precio, cantidad, nota FROM pedido_items WHERE pedido_id = ANY($1) ORDER BY id',
     [pedidos.map((p) => p.id)]);
   return pedidos.map((p) => ({ ...p, items: items.filter((i) => i.pedido_id === p.id) }));
 }
@@ -104,13 +105,13 @@ r.post('/', roles('admin', 'cajero'), asyncH(async (req, res) => {
     if (!direccion) throw falla(400, 'Escribe la dirección de entrega.');
     telefono = String(b.telefono || '').trim().slice(0, 30) || null;
   }
+  if (lineas.length > 100) throw falla(400, 'El pedido tiene demasiadas líneas.');
   const vistos = new Set();
   for (const l of lineas) {
     const cant = Number(l.cantidad);
     if (!Number.isInteger(Number(l.plato_id))) throw falla(400, 'Elige platos válidos.');
     if (!Number.isInteger(cant) || cant < 1 || cant > 99) throw falla(400, 'La cantidad de cada plato debe ser un número entre 1 y 99.');
-    if (vistos.has(Number(l.plato_id))) throw falla(400, 'Hay un plato repetido en el pedido.');
-    vistos.add(Number(l.plato_id));
+    vistos.add(Number(l.plato_id)); // el mismo plato puede ir en varias líneas (p. ej. uno pequeño y uno grande)
   }
 
   const creado = await conTransaccion(async (db) => {
@@ -119,18 +120,23 @@ r.post('/', roles('admin', 'cajero'), asyncH(async (req, res) => {
     if (platos.length !== ids.length) throw falla(400, 'Alguno de los platos ya no está en la carta. Actualiza e inténtalo de nuevo.');
     const porId = new Map(platos.map((p) => [p.id, p]));
     const { rows: rec } = await db.query(
-      `SELECT x.plato_id, x.insumo_id, x.cantidad, i.costo
-       FROM plato_ingredientes x JOIN insumos i ON i.id = x.insumo_id WHERE x.plato_id = ANY($1)`, [ids]);
-    // Costo de ingredientes de una porción, con los costos de hoy (así los reportes no cambian si después sube un insumo)
-    const costoPorcion = (platoId) => rec.filter((x) => x.plato_id === platoId).reduce((s, x) => s + Number(x.cantidad) * Number(x.costo), 0);
+      'SELECT plato_id, insumo_id, cantidad FROM plato_ingredientes WHERE plato_id = ANY($1)', [ids]);
+    const opciones = await cargarOpciones(db, ids);
 
+    // Cada línea: precio con sus opciones e ingredientes de una unidad
+    const armadas = lineas.map((l) => {
+      const p = porId.get(Number(l.plato_id));
+      return { l, p, ...armarLinea(p, rec.filter((x) => x.plato_id === p.id), opciones.get(p.id) || [], l.opciones) };
+    });
     const necesario = new Map();
-    for (const l of lineas) {
-      for (const x of rec.filter((x) => x.plato_id === Number(l.plato_id))) {
-        necesario.set(x.insumo_id, (necesario.get(x.insumo_id) || 0) + Number(x.cantidad) * Number(l.cantidad));
-      }
+    for (const a of armadas) {
+      for (const [id, c] of a.consumo) necesario.set(id, (necesario.get(id) || 0) + c * Number(a.l.cantidad));
     }
-    const subtotal = lineas.reduce((s, l) => s + Number(porId.get(Number(l.plato_id)).precio) * Number(l.cantidad), 0);
+    // Costo de ingredientes de una unidad, con los costos de hoy (así los reportes no cambian si después sube un insumo)
+    const { rows: costos } = await db.query('SELECT id, costo FROM insumos WHERE id = ANY($1)', [[...necesario.keys()]]);
+    const costoDe = new Map(costos.map((c) => [c.id, Number(c.costo)]));
+    const costoUnidad = (consumo) => [...consumo].reduce((s, [id, c]) => s + c * (costoDe.get(id) || 0), 0);
+    const subtotal = armadas.reduce((s, a) => s + a.precio * Number(a.l.cantidad), 0);
     const total = r2(subtotal + costoEnvio); // el envío ya va incluido en el total
 
     if (clienteId !== null) {
@@ -147,11 +153,10 @@ r.post('/', roles('admin', 'cajero'), asyncH(async (req, res) => {
       `INSERT INTO pedidos (tipo, referencia, cliente_id, total, usuario_id, zona_envio, costo_envio, direccion, telefono, mesa_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
       [tipo, referencia, clienteId, total, req.usuario.id, zona, costoEnvio, direccion, telefono, mesaId]);
-    await insertarVarios(db, 'pedido_items', ['pedido_id', 'plato_id', 'nombre', 'precio', 'cantidad', 'nota', 'costo'],
-      lineas.map((l) => {
-        const p = porId.get(Number(l.plato_id));
-        return [ped.id, p.id, p.nombre, p.precio, Number(l.cantidad), String(l.nota || '').trim().slice(0, 255) || null, costoPorcion(p.id)];
-      }));
+    await insertarVarios(db, 'pedido_items', ['pedido_id', 'plato_id', 'nombre', 'opciones', 'precio', 'cantidad', 'nota', 'costo', 'consumo'],
+      armadas.map((a) => [ped.id, a.p.id, a.p.nombre, a.texto, r2(a.precio), Number(a.l.cantidad),
+        String(a.l.nota || '').trim().slice(0, 255) || null, costoUnidad(a.consumo),
+        JSON.stringify(Object.fromEntries([...a.consumo].map(([id, c]) => [id, Math.round(c * 1000) / 1000])))]));
     await registrarMovimientos(db, cambios, -1, `Pedido #${ped.id}`, req.usuario.id);
     return { id: ped.id, total };
   });
@@ -210,11 +215,18 @@ r.post('/:id/cancelar', roles('admin', 'cajero'), asyncH(async (req, res) => {
     if (p.estado === 'entregado') throw falla(400, 'Un pedido entregado no se puede cancelar.');
     const devolver = p.estado === 'pendiente';
     if (devolver) {
-      const { rows: uso } = await db.query(
-        `SELECT x.insumo_id, SUM(x.cantidad * i.cantidad) AS cantidad
-         FROM pedido_items i JOIN plato_ingredientes x ON x.plato_id = i.plato_id
-         WHERE i.pedido_id = $1 GROUP BY x.insumo_id`, [req.params.id]);
-      const cambios = await ajustarStock(db, new Map(uso.map((u) => [u.insumo_id, Number(u.cantidad)])), +1);
+      // Devuelve lo que se descontó al crear el pedido (guardado en "consumo").
+      // Pedidos anteriores a esta versión no lo tienen: para ellos se usa la receta actual.
+      const { rows: items } = await db.query('SELECT plato_id, cantidad, consumo FROM pedido_items WHERE pedido_id = $1', [req.params.id]);
+      const { rows: rec } = await db.query(
+        'SELECT plato_id, insumo_id, cantidad FROM plato_ingredientes WHERE plato_id = ANY($1)', [items.map((i) => i.plato_id).filter(Boolean)]);
+      const devolverMap = new Map();
+      const sumar = (id, c) => devolverMap.set(Number(id), (devolverMap.get(Number(id)) || 0) + c);
+      for (const it of items) {
+        if (it.consumo) for (const [id, c] of Object.entries(it.consumo)) sumar(id, Number(c) * it.cantidad);
+        else for (const x of rec.filter((x) => x.plato_id === it.plato_id)) sumar(x.insumo_id, Number(x.cantidad) * it.cantidad);
+      }
+      const cambios = await ajustarStock(db, devolverMap, +1);
       await registrarMovimientos(db, cambios, +1, `Pedido #${req.params.id} cancelado`, req.usuario.id);
     }
     await db.query("UPDATE pedidos SET estado = 'cancelado' WHERE id = $1", [req.params.id]);

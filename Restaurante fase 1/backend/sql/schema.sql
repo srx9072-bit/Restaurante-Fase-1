@@ -172,3 +172,29 @@ CREATE TABLE IF NOT EXISTS compra_items (
   costo_unitario NUMERIC(12,4) NOT NULL CHECK (costo_unitario >= 0),
   subtotal NUMERIC(12,2) NOT NULL
 );
+
+-- ===== Tamaños y extras de cada plato =====
+-- grupo 'tamano': el cliente elige uno (obligatorio si el plato tiene tamaños). grupo 'extra': puede elegir varios.
+-- precio: cuánto suma al precio del plato. cambia_de/cambia_a: cambia un ingrediente por otro (p. ej. leche por deslactosada).
+CREATE TABLE IF NOT EXISTS plato_opciones (
+  id SERIAL PRIMARY KEY,
+  plato_id INT NOT NULL REFERENCES platos(id) ON DELETE CASCADE,
+  grupo VARCHAR(10) NOT NULL CHECK (grupo IN ('tamano', 'extra')),
+  nombre VARCHAR(60) NOT NULL,
+  precio NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (precio >= 0),
+  orden INT NOT NULL DEFAULT 0,
+  cambia_de INT REFERENCES insumos(id) ON DELETE SET NULL,
+  cambia_a INT REFERENCES insumos(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS plato_opciones_plato_idx ON plato_opciones (plato_id);
+
+-- Ingredientes que una opción agrega a la receta (p. ej. Grande: +0.1 litro de leche; Extra tocino: +0.06 lb)
+CREATE TABLE IF NOT EXISTS opcion_ingredientes (
+  opcion_id INT NOT NULL REFERENCES plato_opciones(id) ON DELETE CASCADE,
+  insumo_id INT NOT NULL REFERENCES insumos(id),
+  cantidad NUMERIC(10,3) NOT NULL CHECK (cantidad > 0),
+  PRIMARY KEY (opcion_id, insumo_id)
+);
+
+ALTER TABLE pedido_items ADD COLUMN IF NOT EXISTS opciones VARCHAR(255);  -- texto de lo elegido: "Grande · Extra tocino"
+ALTER TABLE pedido_items ADD COLUMN IF NOT EXISTS consumo JSONB;          -- ingredientes de 1 unidad {insumo_id: cantidad}, para devolverlos si se cancela

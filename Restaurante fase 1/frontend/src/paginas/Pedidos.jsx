@@ -78,6 +78,7 @@ function Tarjeta({ p, rol, ocupado, cajaAbierta, onAvanzar, onCobrar, onCancelar
         {p.items.map((i) => (
           <li key={i.id}>
             <span className="font-bold">{i.cantidad}×</span> {i.nombre}
+            {i.opciones && <span className="block text-sm font-semibold text-cafe">{i.opciones}</span>}
             {i.nota && <span className="block text-sm text-tenue italic">{i.nota}</span>}
           </li>
         ))}

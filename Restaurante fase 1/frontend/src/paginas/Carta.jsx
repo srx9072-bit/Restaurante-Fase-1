@@ -15,6 +15,13 @@ function Plato({ p }) {
         <span className="font-extrabold whitespace-nowrap">{dinero(p.precio)}</span>
       </div>
       {p.descripcion && <p className="text-tenue text-sm">{p.descripcion}</p>}
+      {p.opciones.length > 0 && (
+        <p className="text-sm">
+          {p.opciones.filter((o) => o.grupo === 'tamano').map((o) => `${o.nombre} ${dinero(p.precio + o.precio)}`).join(' · ')}
+          {p.opciones.some((o) => o.grupo === 'tamano') && p.opciones.some((o) => o.grupo === 'extra') && <br />}
+          {p.opciones.some((o) => o.grupo === 'extra') && <span className="text-tenue">Extras: {p.opciones.filter((o) => o.grupo === 'extra').map((o) => o.nombre).join(', ')}</span>}
+        </p>
+      )}
       <div className="mt-auto pt-2">
         {agotado ? (
           <>

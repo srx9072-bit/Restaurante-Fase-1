@@ -7,6 +7,7 @@
 import bcrypt from 'bcryptjs';
 import { pathToFileURL } from 'node:url';
 import { pool, insertarVarios, aplicarEsquema } from './db.js';
+import { guardarOpciones } from './opciones.js';
 
 // proveedor -> [nombre, unidad, stock, stock mínimo]
 // Los proveedores, el stock y las recetas son de EJEMPLO: se corrigen desde Inventario y Platos.
@@ -49,15 +50,13 @@ const PROVEEDORES = {
 const PAPAS = 'Papas:0.35';
 const PLATOS = [
   // ---------- Bebidas calientes ----------
-  ['Café Guatemalteco pequeño', 'Calientes con café', 12, null, 'Café molido:0.03, Azúcar:0.01'],
-  ['Café Guatemalteco grande', 'Calientes con café', 14, null, 'Café molido:0.04, Azúcar:0.015'],
-  ['Café con Cardamomo grande', 'Calientes con café', 15, null, 'Café molido:0.04, Cardamomo:0.005, Azúcar:0.015'],
-  ['Capuchino pequeño', 'Calientes con café', 15, null, 'Café molido:0.03, Leche:0.15'],
-  ['Capuchino grande', 'Calientes con café', 20, null, 'Café molido:0.04, Leche:0.25'],
+  ['Café Guatemalteco', 'Calientes con café', 12, null, 'Café molido:0.03, Azúcar:0.01'],
+  ['Café con Cardamomo', 'Calientes con café', 15, 'Tamaño grande',  'Café molido:0.04, Cardamomo:0.005, Azúcar:0.015'],
+  ['Capuchino', 'Calientes con café', 15, null, 'Café molido:0.03, Leche:0.15'],
   ['Espresso', 'Calientes con café', 10, null, 'Café molido:0.02'],
   ['Espresso doble', 'Calientes con café', 14, null, 'Café molido:0.04'],
   ['Afogatto', 'Calientes con café', 22, 'Espresso sobre una bola de helado de vainilla', 'Café molido:0.02, Helado de vainilla:0.1'],
-  ['Mocaccino grande', 'Calientes con café', 22, null, 'Café molido:0.04, Leche:0.25, Jarabe de chocolate:0.04'],
+  ['Mocaccino', 'Calientes con café', 22, 'Tamaño grande', 'Café molido:0.04, Leche:0.25, Jarabe de chocolate:0.04'],
 
   ['Capuchino Vainilla', 'Capuchinos saborizados', 22, null, 'Café molido:0.04, Leche:0.25, Jarabe de vainilla:0.03'],
   ['Capuchino Caramelo', 'Capuchinos saborizados', 22, null, 'Café molido:0.04, Leche:0.25, Jarabe de caramelo:0.03'],
@@ -83,8 +82,7 @@ const PLATOS = [
   ['Iced choco Menta', 'Frías sin café', 24, null, 'Cocoa en polvo:0.04, Jarabe de menta:0.03, Leche:0.25, Hielo:0.3'],
   ['Vainilla Iced', 'Frías sin café', 15, null, 'Leche:0.25, Jarabe de vainilla:0.03, Hielo:0.3'],
   ['Soda Italiana (variedad)', 'Frías sin café', 15, null, 'Agua mineral:1, Jarabe para soda italiana:0.04, Hielo:0.3'],
-  ['Malteada pequeña (variedad)', 'Frías sin café', 20, null, 'Helado de vainilla:0.2, Leche:0.15, Crema batida:0.03'],
-  ['Malteada grande (variedad)', 'Frías sin café', 24, null, 'Helado de vainilla:0.3, Leche:0.2, Crema batida:0.04'],
+  ['Malteada (variedad)', 'Frías sin café', 20, null, 'Helado de vainilla:0.2, Leche:0.15, Crema batida:0.03'],
   ['Vaca negra', 'Frías sin café', 25, 'Gaseosa con helado de vainilla', 'Gaseosas:1, Helado de vainilla:0.15'],
 
   ['Licuado de frutas', 'Naturales', 15, null, 'Frutas variadas:0.3, Leche:0.2, Azúcar:0.03, Hielo:0.2'],
@@ -118,10 +116,6 @@ const PLATOS = [
   ['Chipotle', 'Hamburguesas especiales', 50, 'Hamburguesa picante con tocino, huevo, pepinillos, lechuga fresca y tomate. Incluye papas',
     `Pan de hamburguesa:1, Torta de carne:1, Salsa chipotle:0.04, Tocino:0.06, Huevos:1, Pepinillos:0.03, Lechuga:0.1, Tomate:0.08, ${PAPAS}`],
 
-  ['Extra Tocino', 'Extras para hamburguesa', 5, null, 'Tocino:0.06'],
-  ['Extra Cheddar', 'Extras para hamburguesa', 3, null, 'Queso cheddar:1'],
-  ['Extra Mozzarella', 'Extras para hamburguesa', 5, null, 'Queso mozzarella:0.06'],
-
   // ---------- Snacks ----------
   ['Hot Dog', 'Snacks', 20, null, 'Pan de hot dog:1, Salchichas:1, Mayonesa:0.02'],
   ['Chilli Dog', 'Snacks', 25, null, 'Pan de hot dog:1, Salchichas:1, Carne molida:0.08, Frijol:0.05, Salsa de queso:0.03'],
@@ -138,6 +132,16 @@ const PLATOS = [
   ['Super nachos', 'Snacks', 55, 'Para compartir', 'Totopos:0.5, Carne molida:0.25, Frijol:0.15, Salsa de queso:0.12, Tomate:0.1, Cebolla:0.05, Aguacate:1'],
 ];
 
+// Tamaños: nombre del plato -> [nombre, cuánto suma al precio, ingredientes que agrega]
+const TAMANOS = {
+  'Café Guatemalteco': [['Pequeño', 0, ''], ['Grande', 2, 'Café molido:0.01, Azúcar:0.005']],
+  'Capuchino': [['Pequeño', 0, ''], ['Grande', 5, 'Café molido:0.01, Leche:0.1']],
+  'Malteada (variedad)': [['Pequeña', 0, ''], ['Grande', 4, 'Helado de vainilla:0.1, Leche:0.05, Crema batida:0.01']],
+};
+// Extras de todas las hamburguesas
+const EXTRAS_HAMBURGUESA = [['Extra tocino', 5, 'Tocino:0.06'], ['Extra cheddar', 3, 'Queso cheddar:1'], ['Extra mozzarella', 5, 'Queso mozzarella:0.06']];
+const CATEGORIAS_HAMBURGUESA = ['Hamburguesas', 'Hamburguesas especiales'];
+
 // Usuarios de ejemplo: nombre, correo, clave por defecto, rol, PIN para cambiar de usuario
 const USUARIOS = [
   ['Administrador', 'admin@restaurante.com', 'admin123', 'admin', '1111'],
@@ -147,7 +151,7 @@ const USUARIOS = [
 
 export async function sembrar({ reset = false } = {}) {
   if (reset) {
-    await pool.query('TRUNCATE compra_items, compras, pedido_items, pedidos, caja_movimientos, plato_ingredientes, movimientos_inventario, platos, insumos, clientes, proveedores, usuarios, mesas, cajas RESTART IDENTITY CASCADE');
+    await pool.query('TRUNCATE opcion_ingredientes, plato_opciones, compra_items, compras, pedido_items, pedidos, caja_movimientos, plato_ingredientes, movimientos_inventario, platos, insumos, clientes, proveedores, usuarios, mesas, cajas RESTART IDENTITY CASCADE');
   } else {
     const { rows } = await pool.query('SELECT COUNT(*) AS total FROM usuarios');
     if (rows[0].total > 0) return 'La base de datos ya tiene datos. Usa "npm run seed -- --reset" para borrar todo y recargar.';
@@ -178,13 +182,26 @@ export async function sembrar({ reset = false } = {}) {
     const { rows: [plato] } = await pool.query(
       'INSERT INTO platos (nombre, categoria, precio, descripcion) VALUES ($1, $2, $3, $4) RETURNING id',
       [nombre, categoria, precio, descripcion]);
-    const filas = receta.split(',').map((x) => {
+    const leer = (texto) => (texto ? texto.split(',').map((x) => {
       const [ing, cant] = x.split(':');
       const id = insumoId[ing.trim()];
       if (!id) throw new Error(`Insumo desconocido en "${nombre}": ${ing}`);
-      return [plato.id, id, Number(cant)];
-    });
-    await insertarVarios(pool, 'plato_ingredientes', ['plato_id', 'insumo_id', 'cantidad'], filas);
+      return [id, Number(cant)];
+    }) : []);
+    const filas = leer(receta);
+    await insertarVarios(pool, 'plato_ingredientes', ['plato_id', 'insumo_id', 'cantidad'], filas.map(([id, c]) => [plato.id, id, c]));
+
+    // Tamaños, extras y leche deslactosada (para toda bebida que lleve leche)
+    const opciones = [
+      ...(TAMANOS[nombre] || []).map(([n, extra, ing]) => ({ grupo: 'tamano', nombre: n, precio: extra, ingredientes: leer(ing) })),
+      ...(CATEGORIAS_HAMBURGUESA.includes(categoria) ? EXTRAS_HAMBURGUESA : [])
+        .map(([n, extra, ing]) => ({ grupo: 'extra', nombre: n, precio: extra, ingredientes: leer(ing) })),
+    ];
+    if (filas.some(([id]) => id === insumoId.Leche)) {
+      opciones.push({ grupo: 'extra', nombre: 'Leche deslactosada', precio: 0, ingredientes: [],
+        cambiaDe: insumoId.Leche, cambiaA: insumoId['Leche deslactosada'] });
+    }
+    await guardarOpciones(pool, plato.id, opciones.map((o, n) => ({ cambiaDe: null, cambiaA: null, ...o, orden: n })));
   }
 
   await insertarVarios(pool, 'mesas', ['nombre', 'capacidad'], [

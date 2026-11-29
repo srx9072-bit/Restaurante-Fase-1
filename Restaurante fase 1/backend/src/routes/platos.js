@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool, conTransaccion, insertarVarios } from '../db.js';
 import { asyncH, auth, roles, falla, validarId } from '../middleware/auth.js';
+import { cargarOpciones, leerOpciones, guardarOpciones } from '../opciones.js';
 
 const r = Router();
 r.use(auth);
@@ -17,6 +18,12 @@ async function cargarPlatos(verCostos = false) {
   const { rows: rec } = await pool.query(
     `SELECT pi.plato_id, pi.insumo_id, pi.cantidad, i.nombre, i.unidad, i.stock, i.activo, i.costo
      FROM plato_ingredientes pi JOIN insumos i ON i.id = pi.insumo_id`);
+  const opciones = await cargarOpciones(pool, platos.map((p) => p.id));
+  const costoDe = new Map(rec.map((x) => [x.insumo_id, Number(x.costo)]));
+  if (verCostos) {
+    const { rows: todos } = await pool.query('SELECT id, costo FROM insumos');
+    for (const i of todos) costoDe.set(i.id, Number(i.costo));
+  }
 
   return platos.map((p) => {
     const ingredientes = rec
@@ -30,7 +37,10 @@ async function cargarPlatos(verCostos = false) {
     const porciones = ingredientes.length
       ? Math.min(...ingredientes.map((i) => Math.floor(i.stock / i.cantidad + EPS)))
       : null; // sin receta: no se puede calcular
-    const plato = { ...p, precio: Number(p.precio), ingredientes, faltantes, porciones, disponible: faltantes.length === 0 };
+    const ops = (opciones.get(p.id) || []).map((o) => (verCostos
+      ? { ...o, costo_extra: r2(o.ingredientes.reduce((s, x) => s + x.cantidad * (costoDe.get(x.insumo_id) || 0), 0)) }
+      : o));
+    const plato = { ...p, precio: Number(p.precio), ingredientes, opciones: ops, faltantes, porciones, disponible: faltantes.length === 0 };
     if (verCostos) {
       plato.costo = r2(ingredientes.reduce((s, i) => s + Number(i.cantidad) * Number(i.costo_unitario), 0));
       plato.ganancia = r2(plato.precio - plato.costo);
@@ -61,6 +71,7 @@ function leerPlato(b) {
     categoria: String(b.categoria || '').trim() || 'General',
     precio,
     ingredientes: ing.map((x) => [Number(x.insumo_id), Number(x.cantidad)]),
+    opciones: leerOpciones(b.opciones),
   };
 }
 
@@ -79,6 +90,7 @@ r.post('/', roles('admin'), asyncH(async (req, res) => {
       'INSERT INTO platos (nombre, descripcion, categoria, precio) VALUES ($1, $2, $3, $4) RETURNING id',
       [p.nombre, p.descripcion, p.categoria, p.precio]);
     await guardarReceta(db, rows[0].id, p.ingredientes);
+    await guardarOpciones(db, rows[0].id, p.opciones);
     return rows[0].id;
   });
   res.status(201).json({ id });
@@ -92,6 +104,7 @@ r.put('/:id', roles('admin'), asyncH(async (req, res) => {
       [p.nombre, p.descripcion, p.categoria, p.precio, req.params.id]);
     if (!rs.rowCount) throw falla(404, 'No se encontró el plato.');
     await guardarReceta(db, req.params.id, p.ingredientes);
+    await guardarOpciones(db, req.params.id, p.opciones);
   });
   res.json({ ok: true });
 }));

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { ClipboardList, UtensilsCrossed, Package, BookOpen, Truck, Users, ShieldCheck, LogOut, Armchair, Wallet, TrendingUp, UserRoundCog, ShoppingCart } from 'lucide-react';
+import { ClipboardList, UtensilsCrossed, Package, BookOpen, Truck, Users, ShieldCheck, LogOut, Armchair, Wallet, TrendingUp, UserRoundCog, ShoppingCart, DatabaseBackup } from 'lucide-react';
 import { useAuth } from './auth.jsx';
 import { Modal, NOMBRE, btnPrimario, btnSecundario } from './ui.jsx';
 
@@ -16,6 +16,7 @@ const ENLACES = [
   { a: '/proveedores', texto: 'Proveedores', icono: Truck },
   { a: '/clientes', texto: 'Clientes', icono: Users },
   { a: '/usuarios', texto: 'Usuarios', icono: ShieldCheck, roles: ['admin'] },
+  { a: '/respaldo', texto: 'Respaldo', icono: DatabaseBackup, roles: ['admin'] },
 ];
 
 const ROL = { admin: 'Administrador', cajero: 'Caja', cocina: 'Cocina' };
