@@ -114,3 +114,21 @@ El navegador siempre muestra la ventana de impresión. Para que imprima directo 
 ```
 
 Cierra todas las ventanas de Chrome antes de abrirlo con ese acceso directo, si no el ajuste no se aplica. Ese Chrome imprime todo sin preguntar (también los recibos), así que úsalo solo en la computadora de caja.
+
+## Seguridad
+
+Lo que ya hace el sistema:
+- Toda la información está en la base de datos del servidor. El navegador solo guarda la sesión, el permiso de PIN del equipo y dos preferencias (imprimir comanda y fecha del último respaldo).
+- Todas las rutas de la API piden sesión, y los permisos por rol se revisan en el servidor, no solo en la pantalla.
+- Contraseñas y PIN se guardan cifrados (bcrypt). Nadie, ni el administrador, puede verlos.
+- Si se desactiva un usuario o se le cambia el rol, vale desde su siguiente clic. Si se desactiva al administrador que autorizó un equipo, ese equipo deja de aceptar PIN.
+- Frenos contra adivinar: 5 contraseñas mal en un correo bloquean 5 minutos; 30 fallos desde un mismo equipo, 15 minutos; 5 PIN mal, 1 minuto.
+- Encabezados de seguridad (helmet): la página no se puede meter dentro de otra, solo carga código propio y Render la sirve siempre por HTTPS.
+- Solo un administrador con sesión puede enviar un archivo de respaldo.
+
+Antes de entregarlo:
+1. Cambiar las contraseñas y los PIN de ejemplo (`admin123`, `1111`, etc.) en **Usuarios**, o quitar esos usuarios y crear los reales.
+2. Que cada empleado tenga su propio usuario y PIN; no compartir el del administrador.
+3. Usar contraseñas de 10 o más caracteres para los administradores.
+4. Guardar los respaldos en un lugar privado: tienen toda la información del negocio.
+5. No compartir `JWT_SECRET` ni la dirección de la base de datos. Si se filtran, cambiar `JWT_SECRET` en Render (cierra todas las sesiones y permisos de PIN).

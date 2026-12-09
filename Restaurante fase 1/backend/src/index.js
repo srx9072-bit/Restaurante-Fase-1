@@ -4,9 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import bcrypt from 'bcryptjs';
 import { pool, aplicarEsquema } from './db.js';
 import { crudRouter } from './routes/crud.js';
+import { auth, roles } from './middleware/auth.js';
 import authRoutes from './routes/auth.js';
 import usuariosRoutes from './routes/usuarios.js';
 import insumosRoutes from './routes/insumos.js';
@@ -25,9 +27,31 @@ if (!process.env.JWT_SECRET) {
 }
 
 const app = express();
-app.use(cors());
-app.use('/api/respaldo', express.json({ limit: '50mb' })); // el archivo de respaldo puede ser grande
-app.use(express.json());
+app.set('trust proxy', 1); // Render y otros servidores pasan la IP real del visitante por un proxy (para los frenos)
+// Encabezados de seguridad: el navegador solo carga código de este sitio, no se puede meter la página
+// dentro de otra (contra engaños de clics) y no se adivina el tipo de los archivos.
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+      imgSrc: ["'self'", 'data:', 'blob:'],
+      connectSrc: ["'self'"],
+      frameAncestors: ["'none'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+    },
+  },
+}));
+// La interfaz se entrega desde este mismo servidor, así que otras páginas no necesitan llamar a la API.
+// Si algún día hace falta (otra app), se permite su dirección con CORS_ORIGEN.
+if (process.env.CORS_ORIGEN) app.use(cors({ origin: process.env.CORS_ORIGEN.split(',').map((x) => x.trim()) }));
+// El respaldo puede ser grande: solo se acepta un archivo así de un administrador con sesión
+app.use('/api/respaldo', auth, roles('admin'), express.json({ limit: '50mb' }));
+app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/salud', (req, res) => res.json({ ok: true }));
 app.use('/api/auth', authRoutes);
